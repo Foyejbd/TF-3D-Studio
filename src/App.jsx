@@ -124,28 +124,57 @@ export default function App() {
 
   useEffect(() => {
     let alive = true
-    import('sculta-3d').then(mod => { if (alive) { setSculta(mod); setEngineReady(true); setStatus('SCULTA WASM READY') } })
-      .catch(err => { console.error(err); if (alive) setError('Sculta WASM failed to load. Check network and run npm install again.'); })
+    fetch('http://127.0.0.1:8000/')
+      .then(r => {
+        if (!r.ok) throw new Error('Backend offline')
+        return r.json()
+      })
+      .then(() => {
+        if (alive) {
+          setEngineReady(true)
+          setStatus('PYTHON GENERATOR ONLINE')
+          setError('')
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setEngineReady(false)
+          setStatus('PYTHON BACKEND OFFLINE')
+          setError('Start Python backend: python python_backend.py')
+        }
+      })
     try { setSaved(JSON.parse(localStorage.getItem('tf3d-projects') || '[]')) } catch {}
     return () => { alive = false }
   }, [])
 
   const generate = async (source = prompt) => {
-    if (!sculta) { setError('Sculta engine is still loading.'); return }
-    setBusy(true); setError(''); setStatus('GENERATING')
+    if (!source.trim()) {
+      setError('Describe the object you want to create.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setStatus('GENERATING WITH PYTHON')
     try {
-      const result = promptToPipe(source, { color: [parseInt(color.slice(1,3),16)/255, parseInt(color.slice(3,5),16)/255, parseInt(color.slice(5,7),16)/255] })
-      setModelName(result.name)
-      setPipe(result.code)
-      const glb = await sculta.exportMesh(result.code, 'glb', { strict: true })
-      const blob = glb instanceof Blob ? glb : new Blob([glb], { type: 'model/gltf-binary' })
-      const url = URL.createObjectURL(blob)
-      setModelUrl(old => { if (old) URL.revokeObjectURL(old); return url })
+      const response = await fetch('http://127.0.0.1:8000/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: source })
+      })
+      const result = await response.json()
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Generation failed')
+      }
+      setModelName(source.trim().slice(0, 42))
+      setModelUrl('/generated/model.glb?v=' + Date.now())
       setStatus('MODEL GENERATED')
-      setTab('code')
+      setTab('prompt')
     } catch (e) {
-      console.error(e); setError(e?.message || 'Generation failed. Check the Sculta-Pipe code and try again.'); setStatus('GENERATION ERROR')
-    } finally { setBusy(false) }
+      setError(e.message || 'Python generation failed')
+      setStatus('GENERATION ERROR')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const updateCode = async () => {
@@ -191,7 +220,7 @@ export default function App() {
   return <div className="app-shell">
     <header className="topbar">
       <div className="brand"><div className="brand-mark"><Box size={21}/></div><div><strong>TF <em>3D</em> STUDIO</strong><small>LOCAL AI MODELING WORKSPACE</small></div></div>
-      <div className="top-center"><span className="status-pill"><i className={engineReady?'green':''}/>{engineReady?'SCULTA ENGINE ONLINE':'LOADING ENGINE'}</span><span className="version">v1.0.0 · BETA</span></div>
+      <div className="top-center"><span className="status-pill"><i className={engineReady?'green':''}/>{engineReady?'PYTHON GENERATOR ONLINE':'CHECKING PYTHON'}</span><span className="version">v1.0.0 · BETA</span></div>
       <div className="top-actions"><button className="icon-btn" title="Save project" onClick={saveProject}><Save size={16}/></button><button className="btn-outline" onClick={()=>fileInput.current?.click()}><Upload size={15}/> Import</button><input ref={fileInput} type="file" accept=".glb,.gltf" hidden onChange={e=>importFile(e.target.files?.[0])}/><button className="btn-primary" disabled={!modelUrl} onClick={downloadGlb}><Download size={15}/> Export GLB</button></div>
     </header>
 
@@ -222,7 +251,7 @@ export default function App() {
       <section className="center-stage">
         <div className="stage-heading"><div><span className="eyebrow">3D WORKSPACE / SCENE 01</span><h1>{modelName}</h1></div><div className="stage-actions"><button className="icon-btn" onClick={saveProject} title="Save"><Save size={15}/></button><button className="icon-btn" onClick={()=>setMobilePanel(true)} title="Open tools"><WandSparkles size={15}/></button></div></div>
         <Viewport modelUrl={modelUrl} busy={busy}/>
-        <div className="bottom-strip"><div><span className="eyebrow">BUILD STATUS</span><b className={error?'error-text':''}>{error?'ERROR':status}</b></div><div><span className="eyebrow">ENGINE</span><b>SCULTA / WASM</b></div><div><span className="eyebrow">OUTPUT</span><b>GLB · GLTF</b></div><div><span className="eyebrow">DEVICE</span><b className="device"><Monitor size={13}/> RESPONSIVE</b></div></div>
+        <div className="bottom-strip"><div><span className="eyebrow">BUILD STATUS</span><b className={error?'error-text':''}>{error?'ERROR':status}</b></div><div><span className="eyebrow">ENGINE</span><b>PYTHON / TRIMESH</b></div><div><span className="eyebrow">OUTPUT</span><b>GLB · GLTF</b></div><div><span className="eyebrow">DEVICE</span><b className="device"><Monitor size={13}/> RESPONSIVE</b></div></div>
         {error && <div className="error-banner">{error}<button onClick={()=>setError('')}>×</button></div>}
       </section>
 
